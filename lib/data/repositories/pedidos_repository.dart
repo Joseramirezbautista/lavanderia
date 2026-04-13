@@ -1,51 +1,28 @@
-import 'package:uuid/uuid.dart';
-import '../datasources/database_helper.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import '../models/pedido.dart';
 
 class PedidosRepository {
-  final _db = DatabaseHelper.instance;
-  final _uuid = const Uuid();
+  final _col = FirebaseFirestore.instance.collection('pedidos');
 
   Future<List<Pedido>> getAll() async {
-    final db = await _db.database;
-    final pedidoMaps = await db.query('pedidos', orderBy: 'numero DESC');
-    final pedidos = <Pedido>[];
-    for (final map in pedidoMaps) {
-      final itemMaps = await db.query(
-        'items_pedido',
-        where: 'pedidoId = ?',
-        whereArgs: [map['id']],
-      );
-      pedidos.add(_fromMaps(map, itemMaps));
-    }
-    return pedidos;
+    final snap = await _col.orderBy('numero', descending: true).get();
+    return snap.docs.map(_fromDoc).toList();
   }
 
   Future<List<Pedido>> getByEstado(EstadoPedido estado) async {
-    final db = await _db.database;
-    final pedidoMaps = await db.query(
-      'pedidos',
-      where: 'estado = ?',
-      whereArgs: [estado.index],
-      orderBy: 'numero DESC',
-    );
-    final pedidos = <Pedido>[];
-    for (final map in pedidoMaps) {
-      final itemMaps = await db.query(
-        'items_pedido',
-        where: 'pedidoId = ?',
-        whereArgs: [map['id']],
-      );
-      pedidos.add(_fromMaps(map, itemMaps));
-    }
+    final snap = await _col
+        .where('estado', isEqualTo: estado.index)
+        .get();
+    final pedidos = snap.docs.map(_fromDoc).toList();
+    pedidos.sort((a, b) => b.numero.compareTo(a.numero));
     return pedidos;
   }
 
   Future<int> _siguienteNumero() async {
-    final db = await _db.database;
-    final result =
-        await db.rawQuery('SELECT COALESCE(MAX(numero), 0) + 1 AS siguiente FROM pedidos');
-    return result.first['siguiente'] as int;
+    final snap =
+        await _col.orderBy('numero', descending: true).limit(1).get();
+    if (snap.docs.isEmpty) return 1;
+    return (snap.docs.first.data()['numero'] as int) + 1;
   }
 
   Future<Pedido> create({
@@ -54,11 +31,10 @@ class PedidosRepository {
     required List<ItemPedido> items,
     String? observaciones,
   }) async {
-    final db = await _db.database;
     final numero = await _siguienteNumero();
-
+    final ref = _col.doc();
     final pedido = Pedido(
-      id: _uuid.v4(),
+      id: ref.id,
       numero: numero,
       clienteId: clienteId,
       clienteNombre: clienteNombre,
@@ -67,57 +43,44 @@ class PedidosRepository {
       items: items,
       observaciones: observaciones,
     );
-
-    await db.transaction((txn) async {
-      await txn.insert('pedidos', {
-        'id': pedido.id,
-        'numero': pedido.numero,
-        'clienteId': pedido.clienteId,
-        'clienteNombre': pedido.clienteNombre,
-        'fechaIngreso': pedido.fechaIngreso.toIso8601String(),
-        'fechaEntrega': pedido.fechaEntrega?.toIso8601String(),
-        'estado': pedido.estado.index,
-        'observaciones': pedido.observaciones,
-      });
-      for (final item in pedido.items) {
-        await txn.insert('items_pedido', {
-          ...item.toMap(),
-          'pedidoId': pedido.id,
-        });
-      }
+    await ref.set({
+      'numero': pedido.numero,
+      'clienteId': pedido.clienteId,
+      'clienteNombre': pedido.clienteNombre,
+      'fechaIngreso': pedido.fechaIngreso.toIso8601String(),
+      'fechaEntrega': pedido.fechaEntrega?.toIso8601String(),
+      'estado': pedido.estado.index,
+      'observaciones': pedido.observaciones,
+      'items': pedido.items.map((i) => i.toMap()).toList(),
     });
     return pedido;
   }
 
   Future<void> updateEstado(String pedidoId, EstadoPedido estado) async {
-    final db = await _db.database;
-    await db.update(
-      'pedidos',
-      {
-        'estado': estado.index,
-        if (estado == EstadoPedido.entregado)
-          'fechaEntrega': DateTime.now().toIso8601String(),
-      },
-      where: 'id = ?',
-      whereArgs: [pedidoId],
-    );
+    await _col.doc(pedidoId).update({
+      'estado': estado.index,
+      if (estado == EstadoPedido.entregado)
+        'fechaEntrega': DateTime.now().toIso8601String(),
+    });
   }
 
-  Pedido _fromMaps(
-    Map<String, dynamic> pedidoMap,
-    List<Map<String, dynamic>> itemMaps,
-  ) =>
-      Pedido(
-        id: pedidoMap['id'] as String,
-        numero: (pedidoMap['numero'] as int?) ?? 0,
-        clienteId: pedidoMap['clienteId'] as String,
-        clienteNombre: pedidoMap['clienteNombre'] as String,
-        fechaIngreso: DateTime.parse(pedidoMap['fechaIngreso'] as String),
-        fechaEntrega: pedidoMap['fechaEntrega'] != null
-            ? DateTime.parse(pedidoMap['fechaEntrega'] as String)
-            : null,
-        estado: EstadoPedido.values[pedidoMap['estado'] as int],
-        items: itemMaps.map(ItemPedido.fromMap).toList(),
-        observaciones: pedidoMap['observaciones'] as String?,
-      );
+  Pedido _fromDoc(DocumentSnapshot<Map<String, dynamic>> doc) {
+    final d = doc.data()!;
+    final itemsList = (d['items'] as List<dynamic>? ?? [])
+        .map((e) => ItemPedido.fromMap(Map<String, dynamic>.from(e as Map)))
+        .toList();
+    return Pedido(
+      id: doc.id,
+      numero: (d['numero'] as int?) ?? 0,
+      clienteId: d['clienteId'] as String,
+      clienteNombre: d['clienteNombre'] as String,
+      fechaIngreso: DateTime.parse(d['fechaIngreso'] as String),
+      fechaEntrega: d['fechaEntrega'] != null
+          ? DateTime.parse(d['fechaEntrega'] as String)
+          : null,
+      estado: EstadoPedido.values[d['estado'] as int],
+      items: itemsList,
+      observaciones: d['observaciones'] as String?,
+    );
+  }
 }

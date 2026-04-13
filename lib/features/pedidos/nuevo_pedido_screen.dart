@@ -220,7 +220,10 @@ class _NuevoPedidoScreenState extends State<NuevoPedidoScreen> {
       );
     }
 
-    if (mounted) context.pop();
+    if (mounted) {
+      context.pop();
+      context.push('/pedidos/detalle', extra: pedido);
+    }
   }
 
   @override

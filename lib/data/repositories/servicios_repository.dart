@@ -1,15 +1,14 @@
-import 'package:uuid/uuid.dart';
-import '../datasources/database_helper.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import '../models/servicio.dart';
 
 class ServiciosRepository {
-  final _db = DatabaseHelper.instance;
-  final _uuid = const Uuid();
+  final _col = FirebaseFirestore.instance.collection('servicios');
 
   Future<List<Servicio>> getAll() async {
-    final db = await _db.database;
-    final maps = await db.query('servicios', orderBy: 'nombre ASC');
-    return maps.map(Servicio.fromMap).toList();
+    final snap = await _col.orderBy('nombre').get();
+    return snap.docs
+        .map((d) => Servicio.fromMap({'id': d.id, ...d.data()}))
+        .toList();
   }
 
   Future<Servicio> create({
@@ -17,29 +16,26 @@ class ServiciosRepository {
     required double precio,
     required UnidadServicio unidad,
   }) async {
+    final ref = _col.doc();
     final servicio = Servicio(
-      id: _uuid.v4(),
+      id: ref.id,
       nombre: nombre,
       precio: precio,
       unidad: unidad,
     );
-    final db = await _db.database;
-    await db.insert('servicios', servicio.toMap());
+    final data = servicio.toMap();
+    data.remove('id');
+    await ref.set(data);
     return servicio;
   }
 
   Future<void> update(Servicio servicio) async {
-    final db = await _db.database;
-    await db.update(
-      'servicios',
-      servicio.toMap(),
-      where: 'id = ?',
-      whereArgs: [servicio.id],
-    );
+    final data = servicio.toMap();
+    data.remove('id');
+    await _col.doc(servicio.id).update(data);
   }
 
   Future<void> delete(String id) async {
-    final db = await _db.database;
-    await db.delete('servicios', where: 'id = ?', whereArgs: [id]);
+    await _col.doc(id).delete();
   }
 }

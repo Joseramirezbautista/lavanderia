@@ -32,7 +32,7 @@ class Pago {
         fecha: DateTime.parse(map['fecha'] as String),
         metodo: MetodoPago.values[map['metodo'] as int],
         nota: map['nota'] as String?,
-        verificado: (map['verificado'] as int? ?? 0) == 1,
+        verificado: map['verificado'] == true || map['verificado'] == 1,
       );
 
   Map<String, dynamic> toMap() => {

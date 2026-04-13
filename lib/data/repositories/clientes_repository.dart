@@ -1,49 +1,42 @@
-import 'package:uuid/uuid.dart';
-import '../datasources/database_helper.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import '../models/cliente.dart';
 
 class ClientesRepository {
-  final _db = DatabaseHelper.instance;
-  final _uuid = const Uuid();
+  final _col = FirebaseFirestore.instance.collection('clientes');
 
   Future<List<Cliente>> getAll() async {
-    final db = await _db.database;
-    final maps = await db.query('clientes', orderBy: 'numero ASC');
-    return maps.map(Cliente.fromMap).toList();
+    final snap = await _col.orderBy('numero').get();
+    return snap.docs.map((d) => Cliente.fromMap({'id': d.id, ...d.data()})).toList();
   }
 
   Future<Cliente?> getById(String id) async {
-    final db = await _db.database;
-    final maps = await db.query('clientes', where: 'id = ?', whereArgs: [id]);
-    if (maps.isEmpty) return null;
-    return Cliente.fromMap(maps.first);
+    final doc = await _col.doc(id).get();
+    if (!doc.exists) return null;
+    return Cliente.fromMap({'id': doc.id, ...doc.data()!});
   }
 
   Future<Cliente?> getByNumero(int numero) async {
-    final db = await _db.database;
-    final maps =
-        await db.query('clientes', where: 'numero = ?', whereArgs: [numero]);
-    if (maps.isEmpty) return null;
-    return Cliente.fromMap(maps.first);
+    final snap = await _col.where('numero', isEqualTo: numero).limit(1).get();
+    if (snap.docs.isEmpty) return null;
+    final d = snap.docs.first;
+    return Cliente.fromMap({'id': d.id, ...d.data()});
   }
 
   Future<List<Cliente>> buscar(String query) async {
-    final db = await _db.database;
-    final q = '%${query.toLowerCase()}%';
-    final maps = await db.rawQuery(
-      '''SELECT * FROM clientes
-         WHERE LOWER(nombre) LIKE ? OR telefono LIKE ? OR CAST(numero AS TEXT) LIKE ?
-         ORDER BY numero ASC''',
-      [q, q, q],
-    );
-    return maps.map(Cliente.fromMap).toList();
+    // Firestore doesn't support LIKE; load all and filter locally
+    final todos = await getAll();
+    final q = query.toLowerCase();
+    return todos.where((c) {
+      return c.nombre.toLowerCase().contains(q) ||
+          c.telefono.contains(q) ||
+          c.numero.toString().contains(q);
+    }).toList();
   }
 
   Future<int> _siguienteNumero() async {
-    final db = await _db.database;
-    final result = await db.rawQuery(
-        'SELECT COALESCE(MAX(numero), 0) + 1 AS siguiente FROM clientes');
-    return result.first['siguiente'] as int;
+    final snap = await _col.orderBy('numero', descending: true).limit(1).get();
+    if (snap.docs.isEmpty) return 1;
+    return (snap.docs.first.data()['numero'] as int) + 1;
   }
 
   Future<Cliente> create({
@@ -52,30 +45,27 @@ class ClientesRepository {
     String? direccion,
   }) async {
     final numero = await _siguienteNumero();
+    final ref = _col.doc();
     final cliente = Cliente(
-      id: _uuid.v4(),
+      id: ref.id,
       numero: numero,
       nombre: nombre,
       telefono: telefono,
       direccion: direccion,
     );
-    final db = await _db.database;
-    await db.insert('clientes', cliente.toMap());
+    final data = cliente.toMap();
+    data.remove('id');
+    await ref.set(data);
     return cliente;
   }
 
   Future<void> update(Cliente cliente) async {
-    final db = await _db.database;
-    await db.update(
-      'clientes',
-      cliente.toMap(),
-      where: 'id = ?',
-      whereArgs: [cliente.id],
-    );
+    final data = cliente.toMap();
+    data.remove('id');
+    await _col.doc(cliente.id).update(data);
   }
 
   Future<void> delete(String id) async {
-    final db = await _db.database;
-    await db.delete('clientes', where: 'id = ?', whereArgs: [id]);
+    await _col.doc(id).delete();
   }
 }
